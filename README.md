@@ -3,6 +3,8 @@
 One structural part, the **Universal Adapter**, shaped in the editor instead of a shelf of fixed adapters: top and bottom
 diameter, length, strength, heat step. Mass and cost follow the shape; the material comes from the tech tree.
 
+Forum thread: https://forum.kerbalspaceprogram.com/topic/232243-112x-universal-adapter-061-one-structural-adapter-shaped-in-the-editor-material-from-the-tech-tree/
+
 ## What it does
 
 - **One part** in «Structural» (tech node Engineering 101). In the part window, in the editor: sliders with number entry for
@@ -28,6 +30,7 @@ or textures. The part sets its own size, so TweakScale is removed from it if a g
 ## Requirements
 
 - KSP 1.12.x
+- Module Manager (two small patches; the part itself works without it)
 
 ## Installation
 

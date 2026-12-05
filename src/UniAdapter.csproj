@@ -5,7 +5,7 @@
     <LangVersion>8.0</LangVersion>
     <AssemblyName>UniAdapter</AssemblyName>
     <RootNamespace>UniAdapterMod</RootNamespace>
-    <Version>0.6.1</Version>
+    <Version>0.6.2</Version>
     <Product>UniAdapter</Product>
     <Description>Universal adapter: one structural part shaped in the editor (diameters, length, strength, heat).</Description>
     <Copyright>Copyright (c) 2026 Geny, MIT</Copyright>

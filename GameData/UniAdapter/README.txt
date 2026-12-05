@@ -1,4 +1,4 @@
-Universal Adapter (UniAdapter) 0.6.1
+Universal Adapter (UniAdapter) 0.6.2
 
 One structural part shaped in the editor: top and bottom diameter, length, strength ("as the
 stiffest neighbour" checkbox), heat step. Mass, cost, nodes, strength and heat follow the shape;

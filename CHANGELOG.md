@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.2 — 2026-12-05
+
+- **«Diameters by the neighbours» next to a fairing base took the fairing's width.** A 6.25 m Bluedog fairing base (SAF)
+  gave 8.875 m once its fairing was built, and 6.25 m before — the part's drag cube is the whole fairing, not the ring the
+  adapter stands on. Now:
+  - a neighbour with a fairing (stock `ModuleProceduralFairing`, SimpleAdjustableFairings' `ModuleSimpleAdjustableFairing`)
+    gives its profiles only, its drag cube is not asked: the same answer before and after the fairing is built. Only when
+    the profiles cannot decide (several, none of them the size of the node towards the adapter — Bluedog's MOL and Gemini
+    adapters) the stock fairing's base diameter chooses among them;
+  - a part with exactly one size profile (`srf` aside, no Mk2 / Mk3 / mod-size profile beside it) keeps that profile against
+    a wider drag cube, which often spans more than the mount: an engine bell, a tank sphere, an inflated heat shield, a phased
+    array. The cube still wins when the part's node towards the adapter is of the cube's size, not of the profile's (a
+    1.25 m tank that lists a 0.625 m profile), and when it is narrower than the profile (a 1.25 m battery that lists a 2.5 m
+    one). Parts with several profiles (KSPIE's docking ports) or with no size profile choose by the cube as before.
+- Over all parts loaded in the author's build (stock, Bluedog, KSPIE and others; their stack nodes and prefab drag cubes)
+  this changes the answer on 63 one-profile parts and 30 fairing parts, each time to the part's own profile; nothing else.
+
 ## 0.6.1 — 2026-11-26
 
 First public release (the earlier versions were not published; their entries are in CHANGELOG.md). What the mod does:

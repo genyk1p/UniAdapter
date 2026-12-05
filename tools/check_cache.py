@@ -11,7 +11,8 @@ recorded for the cache in ModuleManager.ConfigSHA ("start the game once").
 
 What the build's other mods are expected to add to the part (anything else, or anything missing, is a difference):
 FundsKeeper, StealBackMyFunds, AttachedOnEditor (KSP-Recall; ТЗ А2 п. 5 and п. 7) and two ThermalPowerTransport (KSPIE
-WarpPlugin/Patches/kspstockthermal.cfg, matched by the name *Adapter*). No TweakScale, no Kerbalism modules.
+WarpPlugin/Patches/kspstockthermal.cfg, matched by the name *Adapter*), Homestead_PartRecord (Homestead
+Finance/PartRecord.cfg, on every part: paid and flown copies). No TweakScale, no Kerbalism modules.
 The mod's own modules (ModuleCargoPart with packedVolume -1, UniAdapter with the model's numbers and ref_cost) and all
 other values must reach the cache unchanged; title, manufacturer, description and tags arrive as the game language's
 text (Module Manager localizes them), so only "translated, not empty" is checked for those.
@@ -40,6 +41,7 @@ ADDED_BY_OTHERS = {
     "StealBackMyFunds": (1, "KSP-Recall"),
     "AttachedOnEditor": (1, "KSP-Recall patches/attached-on-editor.cfg"),
     "ThermalPowerTransport": (2, "KSPIE WarpPlugin/Patches/kspstockthermal.cfg"),
+    "Homestead_PartRecord": (1, "Homestead Finance/PartRecord.cfg"),
 }
 
 

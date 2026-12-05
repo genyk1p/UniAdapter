@@ -319,9 +319,20 @@ namespace UniAdapterMod.Core
         /// (−1 unknown). Profiles whose rule node size s(D) equals it are this end of the neighbour: the nearest of them
         /// to the gabarit is taken outright. Without it a tapered neighbour (a stock 2.5 -> 1.25 adapter on its small
         /// end, an engine with a bell wider than its mount) would give the size of its wide end.
+        /// Second addition (todo/adapter-neighbours-fairing-tz.md, 2026-12-05): a part with exactly one profile, all
+        /// known (<paramref name="otherProfiles"/> false: no mk2/mk3/mod-size profile beside it; "srf" does not
+        /// count), keeps that profile against a wider gabarit — a drag cube often spans what is wider than the mount
+        /// (a fairing's shell, an engine bell, a tank sphere, a phased array) — unless our end's node agrees with the
+        /// gabarit: s(gabarit on the diameter step) equals <paramref name="facingNode"/> (the profile's s does not, or
+        /// the facing rule above would have taken it). Then the profile is too small for the part and the rule as
+        /// written decides: the 1.25 m tank TPtankCube125 lists size0, its nodes are size 1. A narrower gabarit also
+        /// goes by the rule as written (a part whose one profile is too large: the 1.25 m battery EC2501-125 lists
+        /// size2). With profiles the model does not know the known one is not the whole part (an Mk3 adapter: size2
+        /// and mk3) — the rule as written. Over the build's parts (ConfigCache, prefab cubes of PartDatabase.cfg) this
+        /// addition only ever moves an answer onto the part's own profile.
         /// </summary>
         public static double? DiameterByNeighbour(AdapterModel m, IList<double> profiles, double? gabarit,
-            int facingNode = -1)
+            int facingNode = -1, bool otherProfiles = false)
         {
             bool hasGabarit = gabarit != null && IsFinite(gabarit.Value) && gabarit.Value > 0;
             var known = (profiles ?? new double[0]).Where(p => IsFinite(p) && p > 0).Distinct().ToList();
@@ -338,8 +349,35 @@ namespace UniAdapterMod.Core
             double g = gabarit.Value;
             // equally near — the larger one (the answer must not depend on the order of the part's profile list)
             double nearest = known.OrderBy(p => Math.Abs(p - g)).ThenByDescending(p => p).First();
+            if (known.Count == 1 && !otherProfiles && g >= nearest &&
+                !(facingNode >= 0 && NodeSizeByRule(m, OnDiameterStep(m, g)) == facingNode))
+                return Clamp(nearest, m.DMin, m.DMax);
             double gap = NominalGap(m, nearest, up: g >= nearest);
             return Math.Abs(g - nearest) > gap / 2 + Eps ? OnDiameterStep(m, g) : Clamp(nearest, m.DMin, m.DMax);
+        }
+
+        /// <summary>A part's bulkheadProfiles line (comma-separated names) as <see cref="DiameterByNeighbour"/> takes it:
+        /// the nominals of the names the model's table [bulkhead_m] knows, in the line's order; <paramref
+        /// name="otherProfiles"/> — the line also has a name the table does not know (mk2, mk3, a mod's size), "srf"
+        /// (surface attachment, not a size) apart.</summary>
+        public static List<double> Profiles(AdapterModel m, string bulkheadProfiles, out bool otherProfiles)
+        {
+            var known = new List<double>();
+            otherProfiles = false;
+            foreach (string raw in (bulkheadProfiles ?? "").Split(','))
+            {
+                string name = raw.Trim();
+                if (name.Length == 0) continue;
+                bool found = false;
+                foreach (var b in m.Bulkheads)
+                    if (b.Key == name)
+                    {
+                        known.Add(b.Value);
+                        found = true;
+                    }
+                if (!found && name != "srf") otherProfiles = true;
+            }
+            return known;
         }
 
         /// <summary>Step between the nominal <paramref name="d"/> and the next one up (or down) the profile table; at

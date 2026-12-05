@@ -328,7 +328,8 @@ namespace UniAdapterMod
 
         /// <summary>The button "diameters by the neighbours" (ТЗ А6 п. 2): each end with a part on it takes that part's
         /// diameter — a neighbouring adapter the diameter of its end, another part its profile nominal or its drag
-        /// cube's size across the axis (Core DiameterByNeighbour); an end with nothing to take stays. The length is
+        /// cube's size across the axis (Core DiameterByNeighbour; a fairing — its profiles only, see DiameterFrom); an
+        /// end with nothing to take stays. The length is
         /// pulled into its limits as by any change. Symmetry counterparts take the same diameters.</summary>
         [KSPEvent(guiActiveEditor = true, guiActive = false)]
         public void SetDiametersByNeighbours()
@@ -594,24 +595,56 @@ namespace UniAdapterMod
                 Debug.Log($"{Tag} {Who}: {id} end by the neighbouring adapter {who}: {d:0.####} m");
                 return d;
             }
-            var profiles = new List<double>();
-            var names = new List<string>();
-            foreach (string raw in (other.partInfo?.bulkheadProfiles ?? "").Split(','))
-            {
-                string name = raw.Trim();
-                if (name.Length == 0) continue;
-                names.Add(name);
-                foreach (var b in m.Bulkheads)
-                    if (b.Key == name) profiles.Add(b.Value);
-            }
-            double? gabarit = Gabarit(other, node);
+            string line = other.partInfo?.bulkheadProfiles ?? "";
+            List<double> profiles = AdapterMath.Profiles(m, line, out bool otherProfiles);
+            // A fairing's drag cube is the whole fairing — its shell, not the ring it stands on — and it appears only
+            // once the fairing is built: the cube is not asked (todo/adapter-neighbours-fairing-tz.md). Its profiles
+            // decide; only when they cannot (several, none of them our node's size: Bluedog's MOL and Gemini adapters)
+            // the stock fairing's base diameter chooses among them. Not before: Bluedog's payload fairings (Titan IV,
+            // Atlas V) have a base wider than the stage they stand on, and their one profile is the stage's.
+            ProceduralFairingInfo fairing = FairingOf(other);
+            double? gabarit = fairing.Module == null ? Gabarit(other, node) : null;
             int facing = theirs?.size ?? -1;
-            double? taken = AdapterMath.DiameterByNeighbour(m, profiles, gabarit, facing);
-            Debug.Log($"{Tag} {Who}: {id} end by {who}: profiles [{string.Join(", ", names.ToArray())}], its node " +
-                      $"here {facing}, drag cube " +
-                      $"across {(gabarit != null ? gabarit.Value.ToString("0.###") + " m" : "none")} -> " +
+            double? taken = AdapterMath.DiameterByNeighbour(m, profiles, gabarit, facing, otherProfiles);
+            string cube = fairing.Module != null ? $"not used ({fairing.Module})"
+                : gabarit != null ? $"across {gabarit.Value:0.###} m" : "none";
+            if (taken == null && fairing.BaseDiameter > 0)
+            {
+                taken = AdapterMath.DiameterByNeighbour(m, profiles, fairing.BaseDiameter, facing, otherProfiles);
+                cube += $", by the fairing base {fairing.BaseDiameter:0.###} m";
+            }
+            Debug.Log($"{Tag} {Who}: {id} end by {who}: profiles [{line.Trim()}], its node " +
+                      $"here {facing}, drag cube {cube} -> " +
                       $"{(taken != null ? taken.Value.ToString("0.####") + " m" : "nothing to take, end kept")}");
             return taken;
+        }
+
+        struct ProceduralFairingInfo
+        {
+            /// <summary>The fairing module's name, or null — the part has no fairing.</summary>
+            public string Module;
+            /// <summary>The stock fairing's base diameter (2 × baseRadius), m; 0 — not known (SimpleAdjustableFairings).</summary>
+            public double BaseDiameter;
+        }
+
+        /// <summary>The neighbour's fairing: the stock ModuleProceduralFairing (and its subclasses), or
+        /// SimpleAdjustableFairings' ModuleSimpleAdjustableFairing (Bluedog's fairings; another mod, found by the module
+        /// name, its fields not read).</summary>
+        static ProceduralFairingInfo FairingOf(Part other)
+        {
+            foreach (PartModule pm in other.Modules)
+            {
+                if (pm == null) continue;
+                if (pm is ModuleProceduralFairing f)
+                    return new ProceduralFairingInfo
+                    {
+                        Module = pm.moduleName,
+                        BaseDiameter = AdapterMath.IsFinite(f.baseRadius) && f.baseRadius > 0 ? 2.0 * f.baseRadius : 0,
+                    };
+                if (pm.moduleName == "ModuleSimpleAdjustableFairing")
+                    return new ProceduralFairingInfo { Module = pm.moduleName };
+            }
+            return new ProceduralFairingInfo();
         }
 
         /// <summary>The neighbour's drag cube size across our axis on this node, m: of the cube with the greatest

@@ -1,9 +1,10 @@
-Universal Adapter (UniAdapter) 0.6.2
+Universal Adapter (UniAdapter) 0.7.0
 
 One structural part shaped in the editor: top and bottom diameter, length, strength ("as the
 stiffest neighbour" checkbox), heat step. Mass, cost, nodes, strength and heat follow the shape;
 the mesh, collider and drag too. The material is the lightest one open in the tech tree
-(two more with the Community Tech Tree). English and Russian.
+(two more with the Community Tech Tree). A colour and a texture of the shell, editor only
+(Looks.cfg — add your own). English and Russian.
 Safe to add to an existing save; removing it removes the part (vessels with it will not load).
 Details: https://github.com/genyk1p/UniAdapter
 
@@ -13,4 +14,5 @@ the author defined the idea and the rules, reviewed the design and tested it in 
 
 Мод написан в соавторстве с Claude Code (Anthropic), модель Claude Opus 5.5.
 
-License: MIT (LICENSE.txt). Author: Geny. No third-party models or textures.
+License: MIT (LICENSE.txt). Author: Geny. The textures are copies from Decoupler Shroud 0.9.2
+(MIT; nav0t, reworked by JadeOfMaar, maintained by linuxgurugamer): Textures/LICENSE-DecouplerShroud.txt.

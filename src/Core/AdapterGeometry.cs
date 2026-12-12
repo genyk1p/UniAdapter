@@ -12,13 +12,20 @@ namespace UniAdapterMod.Core
     }
 
     /// <summary>A mesh without Unity: xyz per vertex, normals, uv, triangle indices (Unity winding: clockwise seen
-    /// from the front).</summary>
+    /// from the front). The shell also has tangents (for the normal maps of textures) and its triangles by surface —
+    /// the submeshes, one material each.</summary>
     public sealed class MeshData
     {
         public readonly List<float> Positions = new List<float>();
         public readonly List<float> Normals = new List<float>();
         public readonly List<float> Uvs = new List<float>();
+        /// <summary>xyzw per vertex, or empty (the drag caps): x y z along +u, w the handedness Unity's shaders use —
+        /// binormal = cross(normal, tangent) × w points along +v.</summary>
+        public readonly List<float> Tangents = new List<float>();
+        /// <summary>All triangles.</summary>
         public readonly List<int> Triangles = new List<int>();
+        /// <summary>The same triangles split by <see cref="Surface"/>, or all empty (the drag caps: one submesh).</summary>
+        public readonly List<int>[] BySurface = { new List<int>(), new List<int>(), new List<int>() };
         public int VertexCount => Positions.Count / 3;
 
         public int Add(double x, double y, double z, double nx, double ny, double nz, double u, double v)
@@ -28,6 +35,27 @@ namespace UniAdapterMod.Core
             Uvs.Add((float)u); Uvs.Add((float)v);
             return VertexCount - 1;
         }
+
+        public void AddTangent(double x, double y, double z, double w)
+        {
+            Tangents.Add((float)x); Tangents.Add((float)y); Tangents.Add((float)z); Tangents.Add((float)w);
+        }
+    }
+
+    /// <summary>The surfaces of the shell, each a submesh with its own material (todo/adapter-look-tz.md, Т4): the
+    /// outer wall takes the chosen texture, the ends and the inner wall the file's UNIADAPTER_END / UNIADAPTER_INSIDE.</summary>
+    public enum Surface { Outer = 0, End = 1, Inner = 2 }
+
+    /// <summary>How the textures tile the three surfaces (see <see cref="Tile"/>).</summary>
+    public sealed class Tiling
+    {
+        public Tile Outer, End, Inner;
+
+        /// <summary>The plain shell's: one tile per surface (its white texture does not care).</summary>
+        public static readonly Tiling Plain = new Tiling
+        {
+            Outer = new Tile { Around = 1 }, End = new Tile { Around = 1 }, Inner = new Tile { Around = 1 },
+        };
     }
 
     /// <summary>
@@ -56,7 +84,12 @@ namespace UniAdapterMod.Core
         /// The inner wall is the outer one moved in by the wall thickness, but never more than half of an end's radius,
         /// so the ends stay open (ТЗ А3 п. 1: ends open) even on a flat cone with a tiny end.
         /// </summary>
-        public static List<P2> Profile(double dTop, double dBottom, double length)
+        public static List<P2> Profile(double dTop, double dBottom, double length) =>
+            Profile(dTop, dBottom, length, out _);
+
+        /// <summary>The profile, and the index of its edge that is the inner wall (edge i runs from point i to point
+        /// i + 1): the edges before it are the top end, after it the bottom end, edge 0 the outer wall.</summary>
+        public static List<P2> Profile(double dTop, double dBottom, double length, out int innerEdge)
         {
             double rt = dTop / 2, rb = dBottom / 2, h = length / 2;
             double t = WallThickness(Math.Max(dTop, dBottom));
@@ -78,6 +111,7 @@ namespace UniAdapterMod.Core
             }
             else
                 p.Add(new P2(InnerAt(h), h));
+            innerEdge = p.Count - 1;
 
             double fb = Math.Max(2 * t, 0.03 * dBottom), hfb = Math.Min(1.5 * t, length / 4);
             bool bottomFlange = rb - fb >= 0.2 * rb && rb - fb < InnerAt(-h + hfb) - 0.002;
@@ -92,42 +126,103 @@ namespace UniAdapterMod.Core
             return p;  // closed: the last point joins the first along the bottom end
         }
 
-        /// <summary>Revolves a closed counter-clockwise profile around Y. Each profile edge is its own band of vertices:
-        /// sharp edges along the profile, smooth around the axis. Normal of an edge (dR, dY) is (dY, −dR), outwards.</summary>
-        public static MeshData Lathe(List<P2> profile, int segments)
+        /// <summary>
+        /// Revolves a closed counter-clockwise profile around Y. Each profile edge is its own band of vertices: sharp
+        /// edges along the profile, smooth around the axis. Normal of an edge (dR, dY) is (dY, −dR), outwards.
+        /// The edges go to four runs — the outer wall (edge 0), the top end (edges 1 … innerEdge − 1), the inner wall
+        /// (innerEdge), the bottom end (the rest) — and each run is tiled on its own (<see cref="TileCounts"/>): u from
+        /// 0 to a whole number of tiles around (the seam at u = 0 meets a whole tile), v along the run — from the bottom
+        /// up on the walls, from the outer edge in on the ends.
+        /// </summary>
+        public static MeshData Lathe(List<P2> profile, int segments, int innerEdge, Tiling tiling)
         {
             var m = new MeshData();
-            double perimeter = 0;
-            for (int i = 0; i < profile.Count; i++) perimeter += Dist(profile[i], profile[(i + 1) % profile.Count]);
-            double along = 0;
-            for (int e = 0; e < profile.Count; e++)
+            int n = profile.Count;
+            // (first edge, last edge, surface, v grows along the profile's direction)
+            var runs = new[]
             {
-                P2 a = profile[e], b = profile[(e + 1) % profile.Count];
-                double len = Dist(a, b);
-                if (len < 1e-6) continue;
-                double nr = (b.Y - a.Y) / len, ny = -(b.R - a.R) / len;
-                int start = m.VertexCount;
-                for (int i = 0; i <= segments; i++)
+                (from: 0, to: 0, surface: Surface.Outer, forward: true),          // bottom -> top
+                (from: 1, to: innerEdge - 1, surface: Surface.End, forward: true),  // outer edge -> in
+                (from: innerEdge, to: innerEdge, surface: Surface.Inner, forward: false),  // top -> bottom
+                (from: innerEdge + 1, to: n - 1, surface: Surface.End, forward: false),     // in -> outer edge
+            };
+            foreach (var run in runs)
+            {
+                if (run.to < run.from) continue;
+                double runLength = 0, radiusSum = 0;
+                for (int e = run.from; e <= run.to; e++)
                 {
-                    double phi = 2 * Math.PI * i / segments, c = Math.Cos(phi), s = Math.Sin(phi);
-                    double u = (double)i / segments;
-                    m.Add(a.R * c, a.Y, a.R * s, nr * c, ny, nr * s, u, along / perimeter);
-                    m.Add(b.R * c, b.Y, b.R * s, nr * c, ny, nr * s, u, (along + len) / perimeter);
+                    P2 a = profile[e], b = profile[(e + 1) % n];
+                    double len = Dist(a, b);
+                    runLength += len;
+                    radiusSum += len * (a.R + b.R) / 2;
                 }
-                for (int i = 0; i < segments; i++)
+                if (runLength < 1e-6) continue;
+                Tile tile = run.surface == Surface.Outer ? tiling.Outer
+                    : run.surface == Surface.Inner ? tiling.Inner : tiling.End;
+                TileCounts(tile, runLength, radiusSum / runLength, out int around, out int alongCount);
+                // the shaders build the binormal as cross(normal, tangent) × w; cross(normal, tangent) is the profile's
+                // direction reversed, so w = −1 where v grows along the profile
+                double w = run.forward ? -1 : 1;
+                double along = 0;
+                for (int e = run.from; e <= run.to; e++)
                 {
-                    int a0 = start + 2 * i, b0 = a0 + 1, a1 = a0 + 2, b1 = a0 + 3;
-                    // seen from the side the normal points to: a0 bottom-left, b0 top-left, b1 top-right, a1 bottom-right
-                    m.Triangles.AddRange(new[] { a0, b0, b1, a0, b1, a1 });
+                    P2 a = profile[e], b = profile[(e + 1) % n];
+                    double len = Dist(a, b);
+                    if (len < 1e-6) continue;
+                    double nr = (b.Y - a.Y) / len, ny = -(b.R - a.R) / len;
+                    double va = alongCount * (run.forward ? along : runLength - along) / runLength;
+                    double vb = alongCount * (run.forward ? along + len : runLength - along - len) / runLength;
+                    int start = m.VertexCount;
+                    for (int i = 0; i <= segments; i++)
+                    {
+                        double phi = 2 * Math.PI * i / segments, c = Math.Cos(phi), s = Math.Sin(phi);
+                        double u = (double)around * i / segments;
+                        m.Add(a.R * c, a.Y, a.R * s, nr * c, ny, nr * s, u, va);
+                        m.AddTangent(-s, 0, c, w);
+                        m.Add(b.R * c, b.Y, b.R * s, nr * c, ny, nr * s, u, vb);
+                        m.AddTangent(-s, 0, c, w);
+                    }
+                    for (int i = 0; i < segments; i++)
+                    {
+                        int a0 = start + 2 * i, b0 = a0 + 1, a1 = a0 + 2, b1 = a0 + 3;
+                        // seen from the side the normal points to: a0 bottom-left, b0 top-left, b1 top-right, a1 bottom-right
+                        var tri = new[] { a0, b0, b1, a0, b1, a1 };
+                        m.Triangles.AddRange(tri);
+                        m.BySurface[(int)run.surface].AddRange(tri);
+                    }
+                    along += len;
                 }
-                along += len;
             }
             return m;
         }
 
-        /// <summary>The visible mesh of the adapter.</summary>
-        public static MeshData Shell(double dTop, double dBottom, double length) =>
-            Lathe(Profile(dTop, dBottom, length), Segments);
+        /// <summary>
+        /// Tiles of one surface (todo/adapter-look-tz.md, Т4): along — the nearest whole number of tile heights in the
+        /// surface's length, at least one (Height 0: one); around — Around if set, else the nearest whole number of
+        /// tile widths (actual tile height × Aspect) in the circumference at the mean radius, at least one, at most
+        /// 1000. Whole numbers both ways: no seam around, whole panels along; the density stays near the tile's at
+        /// any size.
+        /// </summary>
+        public static void TileCounts(Tile tile, double length, double meanRadius, out int around, out int along)
+        {
+            along = tile.Height > 0 && length > 0 ? (int)Math.Max(1, Math.Min(1000, Math.Round(length / tile.Height))) : 1;
+            if (tile.Around > 0)
+            {
+                around = tile.Around;
+                return;
+            }
+            double width = length / along * (tile.Aspect > 0 ? tile.Aspect : 1);
+            double c = 2 * Math.PI * Math.Max(0, meanRadius);
+            around = width > 0 ? (int)Math.Max(1, Math.Min(1000, Math.Round(c / width))) : 1;
+        }
+
+        /// <summary>The visible mesh of the adapter, tiled for a texture (null — the plain shell).</summary>
+        public static MeshData Shell(double dTop, double dBottom, double length, Tiling tiling = null)
+        {
+            List<P2> p = Profile(dTop, dBottom, length, out int innerEdge);
+            return Lathe(p, Segments, innerEdge, tiling ?? Tiling.Plain);
+        }
 
         /// <summary>Discs closing both ends at the outer radius, two-sided: added only while the "closed" drag cube is
         /// rendered (ТЗ А3 п. 3), never visible and never a collider.</summary>

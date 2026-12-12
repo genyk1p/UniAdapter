@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text.RegularExpressions;
 using NUnit.Framework;
 using UniAdapterMod.Core;
@@ -116,15 +118,39 @@ namespace UniAdapterMod.Tests
             Near(Num("предел", "цилиндр 0,625 × 0,5 м, k 0,5", "value"), r.MassKg, "mass");
         }
 
-        // sections "прочность" and "узлы": key — diameter, value — the rule ПП5 (kN) / ПП4 (node size)
-        [TestCase("0.125")] [TestCase("0.3125")] [TestCase("0.625")] [TestCase("0.9375")] [TestCase("1.25")]
-        [TestCase("1.5")] [TestCase("1.875")] [TestCase("2.5")] [TestCase("3.125")] [TestCase("3.75")]
-        [TestCase("4.25")] [TestCase("5")] [TestCase("6.25")]
+        // sections "прочность" and "узлы": key — diameter, value — the rule ПП5 (kN) / ПП4 (node size). The model writes a
+        // row for each diameter the build's visible parts have, so the list follows the build (the 0.125 m row left with
+        // the hidden Bluedog parts, model run 2026-12-10): every row there is checked, not a fixed list.
+        static IEnumerable<string> RuleDiameters() =>
+            ModelSource.Rows("прочность").Select(r => r["key"]).OrderBy(k => double.Parse(k, CultureInfo.InvariantCulture));
+
+        [Test]
+        public void RuleRowsCoverTheSizes()
+        {
+            var strength = RuleDiameters().ToList();
+            var nodes = ModelSource.Rows("узлы").Select(r => r["key"]).ToList();
+            Assert.That(nodes, Is.EquivalentTo(strength), "«узлы» and «прочность» have the same diameters");
+            // no row count: the rarer sizes (0.3125, 0.9375, 1.5, 3.125, 4.25) come from Bluedog parts only and may go
+            // with a cull; the common sizes stay and keep RulesByDiameter from running empty
+            foreach (string d in new[] { "0.625", "1.25", "2.5", "3.75", "5" })
+                Assert.That(strength, Does.Contain(d), "the common sizes are among the rows");
+        }
+
+        [TestCaseSource(nameof(RuleDiameters))]
         public void RulesByDiameter(string d)
         {
             double dm = double.Parse(d, CultureInfo.InvariantCulture);
             Near(Num("прочность", d, "value"), AdapterMath.OrdinaryStrengthKN(Model, dm), "ordinary strength " + d);
             Assert.That(AdapterMath.NodeSizeByRule(Model, dm), Is.EqualTo((int)Num("узлы", d, "value")), "s(D) " + d);
+        }
+
+        [Test]
+        public void StrengthBelowTheSmallestRow()
+        {
+            // 0.125 m, the smallest diameter the adapter offers (ТЗ А2 п. 2): no row since the build has no such parts.
+            // ПП5 50 × max(1, (D / 1.25)²) kN — the floor of 1 holds here (without it 0.5 kN). The node size at 0.125 is
+            // NodeSizeRule's case.
+            Near(50, AdapterMath.OrdinaryStrengthKN(Model, 0.125), "ordinary strength 0.125");
         }
 
         // section "узел0": value — rule, median — smallest available (offset −1, not below 0), p25 — largest (+1)

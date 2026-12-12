@@ -117,6 +117,17 @@ namespace UniAdapterMod
         [KSPField(guiActiveEditor = true, guiFormat = "+0;-0;0")] public float uiNodeTop;
         [UI_FloatRange(scene = UI_Scene.Editor, minValue = -1f, maxValue = 1f, stepIncrement = 1f)]
         [KSPField(guiActiveEditor = true, guiFormat = "+0;-0;0")] public float uiNodeBottom;
+        // The look after the shape's controls (the window lists the fields in declaration order). Persistent fields here,
+        // among the window's: the generator's check finds them by their spelling wherever they are.
+        /// <summary>The shell's colour (todo/adapter-look-tz.md, Ц3): an id of Looks.cfg UNIADAPTER_COLOR. Empty (a
+        /// craft older than 0.7.0) — the default, the file's first colour; unknown (taken out of the file) — the
+        /// default and a line in KSP.log. The editor rewrites both to the default id, flight keeps the value.</summary>
+        [UI_ChooseOption(scene = UI_Scene.Editor)]
+        [KSPField(isPersistant = true, guiActiveEditor = true)] public string shellColor = "";
+        /// <summary>The outer wall's texture (Т5): an id of UNIADAPTER_TEXTURE, or "none" — the plain shell of 0.6.
+        /// Empty or unknown — as the colour.</summary>
+        [UI_ChooseOption(scene = UI_Scene.Editor)]
+        [KSPField(isPersistant = true, guiActiveEditor = true)] public string shellTexture = "";
         /// <summary>The totals line (ТЗ А6 п. 3), several lines: mass and cost, nodes and strength, heat and material,
         /// what sets the mass, the warnings. Editor and flight; in flight the window shows only this.</summary>
         [KSPField(guiActive = true, guiActiveEditor = true)] public string infoTotals = "";
@@ -151,7 +162,6 @@ namespace UniAdapterMod
 
         static readonly Dictionary<string, AdapterModel> models = new Dictionary<string, AdapterModel>();
         static readonly HashSet<string> reported = new HashSet<string>();
-        static Material shellMaterial;
         AdapterModel model;
 
         // Geometry of this part. Private and not [SerializeField]: Unity does not copy them into a clone (Alt-copy,
@@ -163,8 +173,18 @@ namespace UniAdapterMod
         Mesh[] colliderMeshes;
         bool hasGeometry;
         double geoTop, geoBottom, geoLength;  // the shape the meshes were built for
+        /// <summary>The texture the shell's UV were tiled for ("" — plain), and the look its materials are of.</summary>
+        string geoTexture, shownLook;
         bool dragDirty;
         float dragDirtySince;
+        /// <summary>An edit through the window (or a public Set* method) waits for its editor undo state: taken once the
+        /// edits stop for DragRenderDelay, as the stock variant switch takes one (ModulePartVariants.onVariantChanged).
+        /// Besides undo, the state's save refreshes KSP-Recall's AttachedOnEditor: it keeps every part's position in a
+        /// persistent field written before its OnSave refreshes it, so without a save between the edit and the player's
+        /// "Save" the file keeps the positions from before the edit, and a merge or subassembly of that craft puts the
+        /// moved neighbours back there.</summary>
+        bool undoDue;
+        float undoDueSince;
         bool subscribed, subscribedEditor;
         /// <summary>The neighbours may have changed (editor): read them in the next Update, after the editor has
         /// finished linking the nodes.</summary>
@@ -192,6 +212,7 @@ namespace UniAdapterMod
             // loaded craft), in flight a part just built from a craft file (launch, shipyard). Never the prefab (it is
             // never started) and never a part that has flown (built): it keeps its material.
             if (HighLogic.LoadedSceneIsEditor || HighLogic.LoadedSceneIsFlight && !built) ChooseByTree();
+            if (HighLogic.LoadedSceneIsEditor) NormalizeLook();
             Recalculate(loading: true);
             if (HighLogic.LoadedSceneIsEditor)
                 built = false;
@@ -245,6 +266,11 @@ namespace UniAdapterMod
             {
                 linkDirty = false;
                 RefreshLink();
+            }
+            if (undoDue && Time.realtimeSinceStartup - undoDueSince >= DragRenderDelay)
+            {
+                undoDue = false;
+                if (HighLogic.LoadedSceneIsEditor && EditorLogic.fetch != null) EditorLogic.fetch.SetBackup();
             }
             if (!dragDirty) return;
             if (HighLogic.LoadedSceneIsEditor && Time.realtimeSinceStartup - dragDirtySince < DragRenderDelay) return;
@@ -307,6 +333,39 @@ namespace UniAdapterMod
             });
         }
 
+        /// <summary>The shell's colour (todo/adapter-look-tz.md, Ц4): an id of Looks.cfg; unknown — the default, with a
+        /// line in KSP.log. Editor only, as every look control; the symmetry counterparts take it too. Mesh and colliders
+        /// stay, only the materials change.</summary>
+        public void SetColor(string id)
+        {
+            if (!HighLogic.LoadedSceneIsEditor)
+            {
+                Debug.LogWarning($"{Tag} {Who}: SetColor({id}) outside the editor — ignored, the colour stays");
+                return;
+            }
+            ForSymmetry(m =>
+            {
+                m.shellColor = id;
+                m.NormalizeLook();
+            });
+        }
+
+        /// <summary>The outer wall's texture (Т5): an id of Looks.cfg or "none". The shell's UV are tiled anew for it
+        /// (the collider and the drag cubes stay). Editor only; the symmetry counterparts take it too.</summary>
+        public void SetTexture(string id)
+        {
+            if (!HighLogic.LoadedSceneIsEditor)
+            {
+                Debug.LogWarning($"{Tag} {Who}: SetTexture({id}) outside the editor — ignored, the texture stays");
+                return;
+            }
+            ForSymmetry(m =>
+            {
+                m.shellTexture = id;
+                m.NormalizeLook();
+            });
+        }
+
         /// <summary>The link checkbox "as the stiffest neighbour" (ТЗ А4). On — the neighbours are copied now and after
         /// every attach / detach in the editor; off — the copies are cleared, the hand setting acts again. Editor only:
         /// in flight the adapter keeps what it was built with (ТЗ А4 п. 5).</summary>
@@ -363,6 +422,14 @@ namespace UniAdapterMod
                 other.Edited();
                 after?.Invoke(other);
             }
+            // One undo state for the whole edit, counterparts included. Only here, for the player's edits: the link
+            // refresh after an attach (the attach took its own state) and the tree retry do not take one, so an undo,
+            // which reloads the ship and refreshes the links, does not take a new state and drop the redo ones.
+            if (HighLogic.LoadedSceneIsEditor)
+            {
+                undoDue = true;
+                undoDueSince = Time.realtimeSinceStartup;
+            }
         }
 
         void Edited()
@@ -402,6 +469,8 @@ namespace UniAdapterMod
             Label(nameof(uiNodeBottom), "#UniAdapter_nodeBottom", null);
             Label(nameof(heatStep), "#UniAdapter_heat", null);
             Label(nameof(linkOn), "#UniAdapter_link", null);
+            Label(nameof(shellColor), "#UniAdapter_color", null);
+            Label(nameof(shellTexture), "#UniAdapter_texture", null);
             Label(nameof(infoTotals), "#UniAdapter_totals", null);
             Events[nameof(SetDiametersByNeighbours)].guiName = Localizer.Format("#UniAdapter_byNeighbours");
 
@@ -420,6 +489,9 @@ namespace UniAdapterMod
             Hook(nameof(uiNodeBottom), (f, old) => SetNodeOffsets(Mathf.RoundToInt(uiNodeTop), Mathf.RoundToInt(uiNodeBottom)));
             Hook(nameof(heatStep), (f, old) => SetHeatStep(heatStep));
             Hook(nameof(linkOn), (f, old) => SetLink(linkOn));
+            Hook(nameof(shellColor), (f, old) => SetColor(shellColor));
+            Hook(nameof(shellTexture), (f, old) => SetTexture(shellTexture));
+            LookOptions();
             windowReady = true;
             UpdateWindow();
         }
@@ -483,6 +555,8 @@ namespace UniAdapterMod
             rebuild |= Show(nameof(uiNodeBottom), controls && !(link != null && link.Value.NodeBottom >= 0));
             rebuild |= Show(nameof(heatStep), controls);
             rebuild |= Show(nameof(linkOn), controls);
+            rebuild |= Show(nameof(shellColor), controls);
+            rebuild |= Show(nameof(shellTexture), controls);
             BaseEvent button = Events[nameof(SetDiametersByNeighbours)];
             if (button.guiActiveEditor != controls)
             {
@@ -1022,8 +1096,6 @@ namespace UniAdapterMod
             // (gen_config.py, dae_text); our mesh is centred on the part, so the object goes to the model's origin.
             shellFilter.transform.localPosition = Vector3.zero;
             shellFilter.transform.localRotation = Quaternion.identity;
-            var shellRenderer = shellFilter.GetComponent<MeshRenderer>();
-            if (shellRenderer != null && ShellMaterial != null) shellRenderer.sharedMaterial = ShellMaterial;
 
             colliders = new MeshCollider[AdapterGeometry.ColliderPieces];
             for (int i = 0; i < colliders.Length; i++)
@@ -1044,39 +1116,29 @@ namespace UniAdapterMod
             return true;
         }
 
-        /// <summary>A plain light grey KSP shader material, shared by all adapters (own look, no textures of others).</summary>
-        static Material ShellMaterial
-        {
-            get
-            {
-                if (shellMaterial != null) return shellMaterial;
-                Shader shader = Shader.Find("KSP/Specular");
-                if (shader == null) shader = Shader.Find("KSP/Diffuse");
-                if (shader == null)
-                {
-                    ReportOnce("shader", $"{Tag} no KSP shader found — the placeholder's material stays");
-                    return null;
-                }
-                shellMaterial = new Material(shader) { name = "UniAdapterShell", color = new Color(0.78f, 0.78f, 0.8f) };
-                // Without a texture the KSP shaders take their default "gray" one: the colour would show at half (0.39).
-                if (shellMaterial.HasProperty("_MainTex")) shellMaterial.SetTexture("_MainTex", Texture2D.whiteTexture);
-                if (shellMaterial.HasProperty("_SpecColor")) shellMaterial.SetColor("_SpecColor", new Color(0.3f, 0.3f, 0.3f));
-                if (shellMaterial.HasProperty("_Shininess")) shellMaterial.SetFloat("_Shininess", 0.3f);
-                return shellMaterial;
-            }
-        }
-
         /// <summary>New meshes of this part for the shape (the old own ones are destroyed; a clone's shared ones are
-        /// left alone): the visible shell and the collider pieces. Then the drag cubes are due.</summary>
+        /// left alone): the visible shell and the collider pieces; then the drag cubes are due. A new texture alone
+        /// (todo/adapter-look-tz.md, Т4) re-tiles the shell only: the collider and the drag cubes stay. The materials
+        /// follow the look every time (ApplyLook does nothing when they are already the look's).</summary>
         void BuildGeometry(Shape s)
         {
-            if (hasGeometry && geoTop == s.DTop && geoBottom == s.DBottom && geoLength == s.Length) return;
+            ResolveLook(out LookColor color, out LookTexture texture);
+            string tiledFor = texture?.Id ?? "";
+            bool sameShape = hasGeometry && geoTop == s.DTop && geoBottom == s.DBottom && geoLength == s.Length;
+            if (sameShape && geoTexture == tiledFor)
+            {
+                ApplyLook(color, texture);
+                return;
+            }
             if (!FindGeometry()) return;
 
             Mesh oldShell = shellMesh;
-            shellMesh = ToMesh(AdapterGeometry.Shell(s.DTop, s.DBottom, s.Length), "UniAdapterShell");
+            shellMesh = ToMesh(AdapterGeometry.Shell(s.DTop, s.DBottom, s.Length, TilingOf(texture)), "UniAdapterShell");
             shellFilter.sharedMesh = shellMesh;
             if (oldShell != null) Destroy(oldShell);
+            geoTexture = tiledFor;
+            ApplyLook(color, texture);
+            if (sameShape) return;
 
             List<float[]> pieces = AdapterGeometry.ColliderVertices(s.DTop, s.DBottom, s.Length);
             Mesh[] oldColliders = colliderMeshes;
@@ -1102,6 +1164,8 @@ namespace UniAdapterMod
             MarkDragDirty();
         }
 
+        /// <summary>A Unity mesh: with tangents when the data has them, and one submesh per <see cref="Surface"/> when it
+        /// is split by surface (the shell), else one (the drag caps).</summary>
         static Mesh ToMesh(MeshData d, string name)
         {
             var mesh = new Mesh { name = name };
@@ -1110,7 +1174,21 @@ namespace UniAdapterMod
             var uv = new Vector2[d.VertexCount];
             for (int i = 0; i < uv.Length; i++) uv[i] = new Vector2(d.Uvs[2 * i], d.Uvs[2 * i + 1]);
             mesh.uv = uv;
-            mesh.triangles = d.Triangles.ToArray();
+            if (d.Tangents.Count == 4 * d.VertexCount)
+            {
+                var tangents = new Vector4[d.VertexCount];
+                for (int i = 0; i < tangents.Length; i++)
+                    tangents[i] = new Vector4(d.Tangents[4 * i], d.Tangents[4 * i + 1], d.Tangents[4 * i + 2],
+                        d.Tangents[4 * i + 3]);
+                mesh.tangents = tangents;
+            }
+            if (d.BySurface.Sum(t => t.Count) == d.Triangles.Count && d.Triangles.Count > 0)
+            {
+                mesh.subMeshCount = d.BySurface.Length;
+                for (int i = 0; i < d.BySurface.Length; i++) mesh.SetTriangles(d.BySurface[i], i);
+            }
+            else
+                mesh.triangles = d.Triangles.ToArray();
             mesh.RecalculateBounds();
             return mesh;
         }
@@ -1120,6 +1198,249 @@ namespace UniAdapterMod
             var v = new Vector3[xyz.Length / 3];
             for (int i = 0; i < v.Length; i++) v[i] = new Vector3(xyz[3 * i], xyz[3 * i + 1], xyz[3 * i + 2]);
             return v;
+        }
+
+        // ------------------------------------------------------------------ look (todo/adapter-look-tz.md)
+
+        static AdapterLooks looks;
+        /// <summary>Materials by look and surface, shared by all adapters of that look (Ц5): never one per part.</summary>
+        static readonly Dictionary<string, Material> lookMaterials = new Dictionary<string, Material>();
+
+        static readonly string[] LookNodes = { "UNIADAPTER_COLOR", "UNIADAPTER_TEXTURE", "UNIADAPTER_END", "UNIADAPTER_INSIDE" };
+
+        /// <summary>Looks.cfg, read once (the GameDatabase has the configs and the textures before the parts are
+        /// compiled). A texture whose main file is not in the GameDatabase is dropped, a missing normal map only drops
+        /// that map: each with a line in KSP.log. Should the reading itself fail, the built-in light grey only, with
+        /// an error line: the adapters are still built.</summary>
+        static AdapterLooks Looks
+        {
+            get
+            {
+                if (looks != null) return looks;
+                try
+                {
+                    looks = LoadLooks();
+                }
+                catch (Exception e)
+                {
+                    Debug.LogError($"{Tag} Looks.cfg could not be read — the built-in light grey only: {e}");
+                    looks = AdapterLooks.Parse(null, null, null, null, new List<string>());
+                }
+                return looks;
+            }
+        }
+
+        static AdapterLooks LoadLooks()
+        {
+            var errors = new List<string>();
+            ConfigNode[] Nodes(string name) => GameDatabase.Instance?.GetConfigNodes(name) ?? new ConfigNode[0];
+            AdapterLooks l = AdapterLooks.Parse(Nodes(LookNodes[0]).Select(ToRaw), Nodes(LookNodes[1]).Select(ToRaw),
+                Nodes(LookNodes[2]).Select(ToRaw), Nodes(LookNodes[3]).Select(ToRaw), errors);
+            // a misspelt node name would make the whole node vanish without a word
+            if (GameDatabase.Instance?.root != null)
+                foreach (UrlDir.UrlConfig cfg in GameDatabase.Instance.root.AllConfigs)
+                    if (cfg.type != null && cfg.type.StartsWith("UNIADAPTER_", StringComparison.Ordinal) &&
+                        Array.IndexOf(LookNodes, cfg.type) < 0)
+                        errors.Add($"unknown node {cfg.type} in {cfg.parent?.url} — ignored (nodes: {string.Join(", ", LookNodes)})");
+            bool Exists(string url) => GameDatabase.Instance != null && GameDatabase.Instance.ExistsTexture(url);
+            void CheckMaps(LookTexture t, string where)
+            {
+                if (t.Bump != null && !Exists(t.Bump))
+                {
+                    errors.Add($"{where}: no texture {t.Bump} in GameData — without the normal map");
+                    t.Bump = null;
+                }
+            }
+            foreach (LookTexture t in l.Textures.ToList())
+            {
+                if (t.Main != null && !Exists(t.Main))
+                {
+                    errors.Add($"UNIADAPTER_TEXTURE {t.Id}: no texture {t.Main} in GameData — not offered");
+                    l.Textures.Remove(t);
+                    continue;
+                }
+                CheckMaps(t, "UNIADAPTER_TEXTURE " + t.Id);
+                if (t.Main == null && t.Bump == null)
+                {
+                    errors.Add($"UNIADAPTER_TEXTURE {t.Id}: nothing left to draw — not offered");
+                    l.Textures.Remove(t);
+                }
+            }
+            if (l.End != null && !Exists(l.End.Main))
+            {
+                errors.Add($"UNIADAPTER_END: no texture {l.End.Main} in GameData — the ends stay plain");
+                l.End = null;
+            }
+            if (l.End != null) CheckMaps(l.End, "UNIADAPTER_END");
+            if (l.Inside != null && !Exists(l.Inside.Main))
+            {
+                errors.Add($"UNIADAPTER_INSIDE: no texture {l.Inside.Main} in GameData — the inner wall stays plain");
+                l.Inside = null;
+            }
+            if (l.Inside != null) CheckMaps(l.Inside, "UNIADAPTER_INSIDE");
+            foreach (string e in errors) Debug.LogWarning($"{Tag} Looks.cfg: {e}");
+            Debug.Log($"{Tag} looks: {l.Colors.Count} colours ({l.DefaultColor.Id} by default), " +
+                      $"{l.Textures.Count} textures, ends {(l.End != null ? "textured" : "plain")}, " +
+                      $"inner wall {(l.Inside != null ? "textured" : "plain")}");
+            return l;
+        }
+
+        /// <summary>The colour and the texture in force (null — no texture); an unknown id is logged once per part and
+        /// id, the field is not changed (flight keeps what the craft says).</summary>
+        void ResolveLook(out LookColor color, out LookTexture texture)
+        {
+            AdapterLooks l = Looks;
+            color = l.Color(shellColor);
+            if (color == null)
+            {
+                if (!string.IsNullOrEmpty(shellColor) && reported.Add($"{Who} colour {shellColor}"))
+                    Debug.LogWarning($"{Tag} {Who}: no colour «{shellColor}» in Looks.cfg — the default «{l.DefaultColor.Id}»");
+                color = l.DefaultColor;
+            }
+            texture = string.IsNullOrEmpty(shellTexture) || shellTexture == AdapterLooks.NoTexture
+                ? null : l.Texture(shellTexture);
+            if (texture == null && !string.IsNullOrEmpty(shellTexture) && shellTexture != AdapterLooks.NoTexture &&
+                reported.Add($"{Who} texture {shellTexture}"))
+                Debug.LogWarning($"{Tag} {Who}: no texture «{shellTexture}» in Looks.cfg — the plain shell");
+        }
+
+        /// <summary>Editor: an empty or unknown id becomes the default one, so the window's choosers show what is drawn
+        /// and the saved craft says it.</summary>
+        void NormalizeLook()
+        {
+            ResolveLook(out LookColor color, out LookTexture texture);
+            shellColor = color.Id;
+            shellTexture = texture?.Id ?? AdapterLooks.NoTexture;
+        }
+
+        static Tiling TilingOf(LookTexture t)
+        {
+            if (t == null) return Tiling.Plain;
+            AdapterLooks l = Looks;
+            // relief only (no main texture): the ends and the inner wall stay plain, their tiling does not matter
+            return new Tiling
+            {
+                Outer = t.Tile,
+                End = t.Main != null && l.End != null ? l.End.Tile : Tiling.Plain.End,
+                Inner = t.Main != null && l.Inside != null ? l.Inside.Tile : Tiling.Plain.Inner,
+            };
+        }
+
+        /// <summary>The shell's three materials (outer wall, ends, inner wall — the submeshes of <see cref="Surface"/>)
+        /// for the look; nothing when they are already the look's.</summary>
+        void ApplyLook(LookColor color, LookTexture texture)
+        {
+            string key = color.Id + "|" + (texture?.Id ?? "");
+            if (key == shownLook || shellFilter == null) return;
+            var r = shellFilter.GetComponent<MeshRenderer>();
+            if (r == null)
+            {
+                ReportOnce(PartName + " renderer", $"{Tag} {Who}: the shell has no MeshRenderer — the look is not drawn");
+                return;
+            }
+            AdapterLooks l = Looks;
+            Material outer = LookMaterial(color, texture, "outer");
+            // a drawn texture brings the file's ends and inner wall; relief only or no texture — plain like the colour
+            bool drawn = texture?.Main != null;
+            Material end = drawn ? LookMaterial(color, l.End, "end") : LookMaterial(color, null, "plain");
+            Material inner = drawn ? LookMaterial(color, l.Inside, "inside") : LookMaterial(color, null, "plain");
+            if (outer == null || end == null || inner == null)
+            {
+                // no KSP shader (logged once): the placeholder's material on all three submeshes — with one material
+                // Unity would draw only the outer wall
+                Material placeholder = r.sharedMaterial;
+                if (r.sharedMaterials.Length != 3 && placeholder != null)
+                    r.sharedMaterials = new[] { placeholder, placeholder, placeholder };
+                return;
+            }
+            r.sharedMaterials = new[] { outer, end, inner };
+            shownLook = key;
+            // the outline highlighter keeps the renderers' materials it saw last (Highlighting.Highlighter)
+            if (part.highlighter != null) part.highlighter.ReinitMaterials();
+        }
+
+        /// <summary>
+        /// A material of a look's surface, cached. No texture (or a surface the file has no texture for) — the plain
+        /// KSP/Specular of 0.6 in the colour, with a white texture (without one the KSP shaders take their default
+        /// "gray" and the colour would show at half). A drawn texture is tinted by the colour's onTexture, relief only
+        /// (no main texture) takes the plain colour. With a normal map — KSP/Bumped Specular, without — KSP/Specular;
+        /// both have _Color and _SpecColor (KSP/Bumped Specular (Mapped) has neither — not used). The highlight is the
+        /// texture's, or the colour's when it is a metal one; its mask is the main texture's alpha.
+        /// </summary>
+        static Material LookMaterial(LookColor c, LookTexture t, string surface)
+        {
+            string key = c.Id + "|" + surface + "|" + (t?.Id ?? "");
+            if (lookMaterials.TryGetValue(key, out Material cached) && cached != null) return cached;
+            Shader shader = t?.Bump != null ? FindShader("KSP/Bumped Specular", "KSP/Specular", "KSP/Diffuse")
+                : FindShader("KSP/Specular", "KSP/Diffuse");
+            if (shader == null)
+            {
+                ReportOnce("shader", $"{Tag} no KSP shader found — the shell keeps the placeholder's material, " +
+                                     "no colour or texture is drawn");
+                return null;
+            }
+            var m = new Material(shader) { name = "UniAdapter " + key };
+            bool drawn = t?.Main != null;
+            m.color = drawn ? new Color((float)c.TintR, (float)c.TintG, (float)c.TintB)
+                : new Color((float)c.R, (float)c.G, (float)c.B);
+            Texture main = drawn ? GameDatabase.Instance.GetTexture(t.Main, false) : null;
+            SetTexture(m, "_MainTex", main != null ? main : Texture2D.whiteTexture);
+            if (t?.Bump != null) SetTexture(m, "_BumpMap", GameDatabase.Instance.GetTexture(t.Bump, false));
+            bool colourHighlight = t == null || c.Metal;
+            double spec = colourHighlight ? c.Specular : t.Specular;
+            double shininess = colourHighlight ? c.Shininess : t.Shininess;
+            Color specColor = c.Metal ? MetalTint(c) * (float)spec : new Color((float)spec, (float)spec, (float)spec);
+            if (m.HasProperty("_SpecColor")) m.SetColor("_SpecColor", specColor);
+            if (m.HasProperty("_Shininess")) m.SetFloat("_Shininess", (float)shininess);
+            lookMaterials[key] = m;
+            return m;
+        }
+
+        /// <summary>The colour scaled to its brightest channel: a metal's highlight has its hue at full strength.</summary>
+        static Color MetalTint(LookColor c)
+        {
+            double max = Math.Max(c.R, Math.Max(c.G, c.B));
+            return max > 0 ? new Color((float)(c.R / max), (float)(c.G / max), (float)(c.B / max)) : Color.white;
+        }
+
+        static void SetTexture(Material m, string property, Texture texture)
+        {
+            if (texture == null || !m.HasProperty(property)) return;
+            // the textures tile: the shell's UV run over whole numbers of tiles
+            texture.wrapMode = TextureWrapMode.Repeat;
+            m.SetTexture(property, texture);
+        }
+
+        static Shader FindShader(params string[] names)
+        {
+            foreach (string n in names)
+            {
+                Shader s = Shader.Find(n);
+                if (s == null) continue;
+                if (n != names[0])
+                    ReportOnce("shader " + names[0], $"{Tag} no shader {names[0]} — {n} instead (normal map or highlight lost)");
+                return s;
+            }
+            return null;
+        }
+
+        /// <summary>The choosers' options: the file's colours, «no texture» and the file's textures, with their names
+        /// from Localization (#UniAdapter_color_&lt;id&gt;, #UniAdapter_texture_&lt;id&gt;; a missing name — the id).</summary>
+        void LookOptions()
+        {
+            AdapterLooks l = Looks;
+            if (Fields[nameof(shellColor)].uiControlEditor is UI_ChooseOption colors)
+            {
+                colors.options = l.Colors.Select(c => c.Id).ToArray();
+                colors.display = l.Colors.Select(c => Text("#UniAdapter_color_" + c.Id, c.Id)).ToArray();
+            }
+            if (Fields[nameof(shellTexture)].uiControlEditor is UI_ChooseOption textures)
+            {
+                var ids = new List<string> { AdapterLooks.NoTexture };
+                ids.AddRange(l.Textures.Select(t => t.Id));
+                textures.options = ids.ToArray();
+                textures.display = ids.Select(id => Text("#UniAdapter_texture_" + id, id)).ToArray();
+            }
         }
 
         // ------------------------------------------------------------------ drag cubes (ТЗ А3 п. 3)

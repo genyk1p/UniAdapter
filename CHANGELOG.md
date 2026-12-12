@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.7.0 — 2026-12-12
+
+- **A colour and a texture for the adapter.** Two choosers in the part window, editor only:
+  - **Colour:** unpainted (the light grey of 0.6, the default), white, dark grey, black, orange, gold foil, silver metal
+    (the last two shine in their colour), olive.
+  - **Texture** of the outer wall: none (the plain shell of 0.6, the default), smooth, corrugated, dark, foam, Saturn, Saturn
+    flat, metallic, ridges over the colour. The ends and the inner wall of a textured adapter get panels of their own.
+  - A colour tints a texture, «unpainted» shows it as drawn.
+  - A texture keeps its density whatever the size: the nearest whole number of tiles along the wall (Saturn: one over the
+    whole wall, four bands around) and around it, so there is no seam. Changing the texture re-tiles the visible mesh only:
+    the collider and the drag stay.
+  - Symmetry copies change together, a copy and a saved craft keep the look; Undo steps through it. In flight the choosers
+    are hidden.
+  - Older crafts have no look saved: unpainted, no texture — as they were. An id the file no longer has (a colour taken out
+    of `Looks.cfg`) falls back to the default with a line in KSP.log.
+- **`GameData/UniAdapter/Looks.cfg`** lists the colours and textures, written by hand: a node adds one, no rebuild (restart
+  the game). Its header explains the keys. A bad value skips its node with a line in KSP.log, the others stay; a misspelt
+  or repeated key, or an unknown `UNIADAPTER_` node, is a line there too.
+- The textures are copies from Decoupler Shroud 0.9.2 (MIT; nav0t, JadeOfMaar, linuxgurugamer), with its license in
+  `Textures/`; Decoupler Shroud itself is not needed.
+- Nothing of the look changes mass, cost, strength, heat or drag.
+
+## 0.6.3 — 2026-12-11
+
+- **A merge or a subassembly could put the parts next to the adapter in the wrong place.** Change the adapter's length (or
+  diameters) in the editor, save at once — the craft, or a subassembly — then merge that craft or place that subassembly:
+  the adapter and the parts it had moved stood where they were before the change, inside their neighbours. KSP-Recall's
+  AttachedOnEditor (installed with TweakScale) keeps each part's position and puts the part back there on a merge or a
+  subassembly, and it refreshes that position only when the editor saves the ship. Now every change made in the adapter's
+  window takes an editor undo state once the sliders stop for 0.3 s, as the stock variant switch does: the positions are
+  fresh before the player saves, and **Undo / Redo now step through the adapter's changes** too.
+
 ## 0.6.2 — 2026-12-05
 
 - **«Diameters by the neighbours» next to a fairing base took the fairing's width.** A 6.25 m Bluedog fairing base (SAF)

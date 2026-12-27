@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.1 — 2026-12-27
+
+- After the root of the ship was changed (the Root tool, or LauncherRating's button that saves the launcher) a new length did not move the
+  parts apart: the neighbours went into the adapter. They move again.
+- With KSP Community Fixes an adapter with an open end had the wrong drag since 0.7.0: only its outer wall was seen, and a cone on a wide tank
+  met up to one and a half times more air. The ends and the inner wall count again.
+- «Diameters by neighbours» takes the size a neighbour has now, not the one it had before TweakScale resized it.
+- Struts and fuel lines that pass the adapter keep their ends on their parts when the length changes.
+- A part sunk into the wall no longer stays on the adapter's axis after the diameter slider goes to its smallest and back.
+
 ## 0.7.0 — 2026-12-12
 
 - **A colour and a texture for the adapter.** Two choosers in the part window, editor only:

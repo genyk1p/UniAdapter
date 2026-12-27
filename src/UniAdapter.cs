@@ -678,8 +678,10 @@ namespace UniAdapterMod
             // Atlas V) have a base wider than the stage they stand on, and their one profile is the stage's.
             ProceduralFairingInfo fairing = FairingOf(other);
             double? gabarit = fairing.Module == null ? Gabarit(other, node) : null;
-            int facing = theirs?.size ?? -1;
-            double? taken = AdapterMath.DiameterByNeighbour(m, profiles, gabarit, facing, otherProfiles);
+            double scale = ScaleOf(other);
+            // a resized part: the node it had in its own size (TweakScale rounds the size it gives the node)
+            int facing = (scale == 1 ? theirs : theirs == null ? null : other.partInfo?.partPrefab?.FindAttachNode(theirs.id))?.size ?? -1;
+            double? taken = AdapterMath.DiameterByNeighbour(m, profiles, gabarit, facing, otherProfiles, scale);
             string cube = fairing.Module != null ? $"not used ({fairing.Module})"
                 : gabarit != null ? $"across {gabarit.Value:0.###} m" : "none";
             if (taken == null && fairing.BaseDiameter > 0)
@@ -719,6 +721,20 @@ namespace UniAdapterMod
                     return new ProceduralFairingInfo { Module = pm.moduleName };
             }
             return new ProceduralFairingInfo();
+        }
+
+        /// <summary>How many times larger than its own size TweakScale has made the part; 1 — not resized or no such module (found by name).</summary>
+        static double ScaleOf(Part other)
+        {
+            foreach (PartModule pm in other.Modules)
+            {
+                if (pm == null || pm.moduleName != "TweakScale") continue;
+                if (pm.Fields["currentScale"]?.GetValue(pm) is float now && pm.Fields["defaultScale"]?.GetValue(pm) is float own &&
+                    own > 0 && now > 0 && Math.Abs(now / own - 1) > 1e-4)
+                    return (double)now / own;
+                return 1;
+            }
+            return 1;
         }
 
         /// <summary>The neighbour's drag cube size across our axis on this node, m: of the cube with the greatest
@@ -797,6 +813,7 @@ namespace UniAdapterMod
                 MoveNodeNeighbour("top", half);
                 MoveNodeNeighbour("bottom", -half);
                 MoveSurfaceChildren(s);
+                if (s.DTop != geoTop || s.DBottom != geoBottom || s.Length != geoLength) MoveStrutEnds();
             }
             SetNode("top", half, Vector3.up, last.NodeTop);
             SetNode("bottom", -half, Vector3.down, last.NodeBottom);
@@ -1030,6 +1047,9 @@ namespace UniAdapterMod
             if (target.originalPosition == n.originalPosition) return;
             Part other = n.attachedPart;
             Vector3 selfBefore = part.transform.localPosition, otherBefore = other.transform.localPosition;
+            // The stock mover tells the parent by potentialParent, and a change of the root (the Root tool, LauncherRating's «save the
+            // launcher») turns the tree over without it: the adapter would move for both ends and stay where it was.
+            part.potentialParent = part.parent;
             ModulePartVariants.UpdatePartPosition(n, target);
             // whichever of the two moved relative to its parent carries its attach point along
             ShiftAttachPoint(part, part.transform.localPosition - selfBefore);
@@ -1065,6 +1085,16 @@ namespace UniAdapterMod
                 child.transform.Translate(part.transform.TransformVector(shift), Space.World);
                 ShiftAttachPoint(child, child.transform.localPosition - before);
             }
+        }
+
+        /// <summary>Struts and fuel lines whose two ends moved apart: the far end is a point in the strut's own axes, and the game puts
+        /// it back on its part only when the player drags something.</summary>
+        static void MoveStrutEnds()
+        {
+            var parts = EditorLogic.fetch != null ? EditorLogic.fetch.ship?.parts : null;
+            if (parts == null) return;
+            foreach (Part p in parts)
+                if (p is CompoundPart strut && strut.target != null) strut.UpdateTargetCoords();
         }
 
         // ------------------------------------------------------------------ geometry (ТЗ А3 п. 1–2)
@@ -1463,6 +1493,13 @@ namespace UniAdapterMod
             if (inert || !hasGeometry || DragCubeSystem.Instance == null || modelRoot == null) return;
 
             DragCube open, closed;
+            // KSP Community Fixes draws the first submesh of a mesh only (its DragCubeGeneration), and our shell has three — the wall, the
+            // ends, the inner wall: for the render it is one.
+            Mesh own = shellFilter.sharedMesh, whole = Instantiate(own);
+            int[] triangles = whole.triangles;
+            whole.subMeshCount = 1;
+            whole.triangles = triangles;
+            shellFilter.sharedMesh = whole;
             try
             {
                 open = DragCubeSystem.Instance.RenderProceduralDragCube(part);
@@ -1491,6 +1528,11 @@ namespace UniAdapterMod
                 Debug.LogError($"{Tag} {Who}: drag cube render failed for {geoTop:0.###} -> {geoBottom:0.###} x " +
                                $"{geoLength:0.###} m — previous drag cubes kept: {e}");
                 return;
+            }
+            finally
+            {
+                shellFilter.sharedMesh = own;
+                DestroyImmediate(whole);
             }
             if (open == null || closed == null)
             {

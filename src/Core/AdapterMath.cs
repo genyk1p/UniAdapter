@@ -330,10 +330,18 @@ namespace UniAdapterMod.Core
         /// size2). With profiles the model does not know the known one is not the whole part (an Mk3 adapter: size2
         /// and mk3) — the rule as written. Over the build's parts (ConfigCache, prefab cubes of PartDatabase.cfg) this
         /// addition only ever moves an answer onto the part's own profile.
+        /// Third addition: <paramref name="scale"/> — the neighbour is a part resized as a whole (TweakScale). Its profiles are
+        /// those of its own size, so the rule is asked about the part as it was — <paramref name="gabarit"/> is taken as it is
+        /// now, <paramref name="facingNode"/> as the unscaled part has it — and the answer grows with the part.
         /// </summary>
         public static double? DiameterByNeighbour(AdapterModel m, IList<double> profiles, double? gabarit,
-            int facingNode = -1, bool otherProfiles = false)
+            int facingNode = -1, bool otherProfiles = false, double scale = 1)
         {
+            if (IsFinite(scale) && scale > 0 && Math.Abs(scale - 1) > 1e-4)
+            {
+                double? own = DiameterByNeighbour(m, profiles, gabarit / scale, facingNode, otherProfiles);
+                return own == null ? own : OnDiameterStep(m, own.Value * scale);
+            }
             bool hasGabarit = gabarit != null && IsFinite(gabarit.Value) && gabarit.Value > 0;
             var known = (profiles ?? new double[0]).Where(p => IsFinite(p) && p > 0).Distinct().ToList();
             var facing = facingNode >= 0 ? known.Where(p => NodeSizeByRule(m, p) == facingNode).ToList() : new List<double>();

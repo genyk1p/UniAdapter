@@ -322,7 +322,8 @@ namespace UniAdapterMod.Core
         /// Where a point on (or off) the wall goes when the shape changes, in part coordinates: it keeps its share of the
         /// length from the bottom end (beyond an end — its distance past that end) and its distance from the outer wall
         /// along the radius. For parts attached to the adapter's surface (ТЗ А3 п. 4): they move with the wall instead
-        /// of hanging in the air or sinking into it. A point on the axis only moves along it.
+        /// of hanging in the air or sinking into it. A point on the axis only moves along it; one the shape squeezes to the
+        /// axis stops a millimetre short of it, or its direction would be lost and it would never go back to the wall.
         /// </summary>
         public static void MoveWithWall(ref double x, ref double y, ref double z,
             double dTop0, double dBottom0, double length0, double dTop1, double dBottom1, double length1)
@@ -333,7 +334,7 @@ namespace UniAdapterMod.Core
             y = -length1 / 2 + t * length1 + past;
             double rho = Math.Sqrt(x * x + z * z);
             if (rho < 1e-6) return;
-            double rho1 = Math.Max(0, rho - r0 + r1);
+            double rho1 = Math.Max(0.001, rho - r0 + r1);
             x *= rho1 / rho;
             z *= rho1 / rho;
         }

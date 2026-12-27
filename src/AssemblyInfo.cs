@@ -1,1 +1,1 @@
-[assembly: KSPAssembly("UniAdapter", 0, 7, 0)]
+[assembly: KSPAssembly("UniAdapter", 0, 7, 1)]
